@@ -6530,9 +6530,9 @@ async fn a_backfill_lane_that_writes_rows_withdraws_the_publication() {
             .await
             .unwrap();
             ix.begin_pass();
-            ix.lanes(pool, source, (0, 0), 100, &mut 1, owner, None)
-                .await
-                .unwrap();
+            let mut chunk = 1;
+            let mut reader = chain_walk::Backfill::new(source, 100, &mut chunk, None, None);
+            ix.lanes(pool, owner, &mut reader).await.unwrap();
             let done: Option<i64> = sqlx::query_scalar(
                 "SELECT backfilled_to_block FROM shop.nft_contract WHERE contract_address = $1",
             )
@@ -9697,6 +9697,53 @@ async fn mana_sync_migration_preserves_existing_cursors() {
     )
     .await;
     db.drop().await;
+}
+
+/// The provider only serves two blocks at a time. A subsequent pass
+/// must start at the first uncovered height and open its own bracket.
+#[tokio::test]
+async fn a_backfill_stops_between_narrowed_windows_on_cancel_or_budget() {
+    use chain_walk::{Backfill, LogGroup, RpcSource};
+
+    let chain = FakeChain::new(50, vec![], 2, 100);
+    let url = serve(chain.clone()).await;
+    let http = crate::http::Outbound::for_tests();
+    let source = RpcSource::new(Rpc::at(&http, &url));
+    let groups = [LogGroup {
+        addresses: vec![ALICE.into()],
+        topics: json!([]),
+    }];
+    let hash = chain.hash_of(10);
+    let cursor = Some((10, hash.as_str()));
+    let mut chunk = 100;
+    let token = tokio_util::sync::CancellationToken::new();
+    let mut reader = Backfill::new(&source, 100, &mut chunk, cursor, Some(&token));
+    // Validate the entire request before narrowing or spending any budget.
+    assert!(reader.read(8, 7, &groups).await.is_err());
+    assert!(reader.read(5, 11, &groups).await.is_err());
+    assert!(chain.calls.lock().is_empty());
+    let (window, _) = reader.read(5, 8, &groups).await.unwrap().unwrap();
+    assert_eq!(window.reached, 6);
+    token.cancel();
+    let next = window.reached + 1;
+    assert!(reader.read(next, 8, &groups).await.unwrap().is_none());
+    assert_eq!(
+        *chain.calls.lock(),
+        ["header 10", "logs 5..8 x1", "logs 5..6 x1", "header 10"]
+    );
+
+    let mut resumed = Backfill::new(&source, 3, &mut chunk, cursor, None);
+    let (window, _) = resumed.read(next, 8, &groups).await.unwrap().unwrap();
+    assert_eq!(window.reached, 8);
+    assert!(resumed.read(9, 9, &groups).await.unwrap().is_none());
+    assert_eq!(
+        chain.calls.lock()[4..],
+        ["header 10", "logs 7..8 x1", "header 10"]
+    );
+
+    let mut edge = Backfill::new(&source, 3, &mut chunk, cursor, None);
+    let (window, _) = edge.read(9, 10, &groups).await.unwrap().unwrap();
+    assert_eq!(window.reached, 10);
 }
 
 /// A source recording every window the walk accepts.
@@ -17715,12 +17762,17 @@ mod compare_sources_tests {
         assert_eq!(get_logs, 0, "every window and lane read from the portal");
     }
 
-    /// A source whose windows charge `.1` times the requests they send: a
-    /// portal's logical charge, apart from its sends.
-    struct Charging<S>(S, usize);
+    /// Each window charges `.1` times its request count to model portal costs.
+    /// If set, `.2` is the token cancelled by `lane_read` after a window.
+    struct Charging<S>(S, usize, Option<tokio_util::sync::CancellationToken>);
 
     #[async_trait::async_trait]
     impl<S: chain_walk::LogSource> chain_walk::LogSource for Charging<S> {
+        fn lane_read(&self) {
+            if let Some(token) = &self.2 {
+                token.cancel();
+            }
+        }
         async fn chain_id(
             &self,
         ) -> Result<chain_walk::Read<u64>, crate::chain_index::rpc::RpcError> {
@@ -17766,6 +17818,102 @@ mod compare_sources_tests {
         }
     }
 
+    async fn caught_up_with_owed_lane(
+        db: &ScratchDb,
+        budget: usize,
+    ) -> (Arc<FakeChain>, String, SharedState, &'static str, u64) {
+        let s = Deployments::mainnet(ChainNet::Matic).start;
+        let c1 = "0x00000000000000000000000000000000000000c1";
+        let late = "0x00000000000000000000000000000000000000c3";
+        seed_collection(
+            &db.pool,
+            "matic",
+            c1,
+            s + 100,
+            "urn:decentraland:matic:collections-v2:0xc1",
+            "Pirates",
+        )
+        .await;
+        let chain = FakeChain::new(
+            s + 30_000,
+            vec![
+                transfer(c1, ZERO, ALICE, v2_token(0, 1), s + 200, 0),
+                transfer(late, ZERO, ALICE, v2_token(0, 7), s + 1_500, 0),
+            ],
+            10_000,
+            1_000,
+        );
+        let url = serve(chain.clone()).await;
+        let st = state_over(db.pool.clone(), &url, index_settings(budget, 10_000), false);
+        for _ in 0..40 {
+            if pass(&st, &url, &NftIndex::new(ChainNet::Matic))
+                .await
+                .published
+            {
+                break;
+            }
+        }
+        seed_collection(
+            &db.pool,
+            "matic",
+            late,
+            s + 1_000,
+            "urn:decentraland:matic:collections-v2:0xc3",
+            "Late",
+        )
+        .await;
+        // The pass that walks the new blocks learns the late
+        // collection; the next one runs its lane.
+        *chain.head.lock() = s + 30_100;
+        pass(&st, &url, &NftIndex::new(ChainNet::Matic)).await;
+        (chain, url, st, late, s)
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_lane_at_the_target_pauses_before_folding() {
+        let Some(db) = ScratchDb::create().await else {
+            return;
+        };
+        let (chain, url, st, late, s) = caught_up_with_owed_lane(&db, 100).await;
+        let ix = NftIndex::new(ChainNet::Matic);
+        let settings = &st.settings.market.indexes;
+        let owner = chain_walk::test_owner(&st.pool, &ix, settings).await;
+        let token = tokio_util::sync::CancellationToken::new();
+        let rpc = chain_walk::RpcSource::new(Rpc::at(&st.http, &url));
+        let source = Charging(rpc, 1, Some(token.clone()));
+        let before = chain.requests.load(Ordering::SeqCst);
+        let out = chain_walk::run_pass(
+            &st.pool,
+            &source,
+            &ix,
+            settings,
+            &owner,
+            Some(&token),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert!(token.is_cancelled());
+        assert_eq!(out.indexed_to, finalized(&chain) as i64);
+        assert!(out.paused && !out.folded && !out.published, "{out:?}");
+        assert_eq!(out.requests, chain.requests.load(Ordering::SeqCst) - before);
+        let to: i64 = sqlx::query_scalar(
+            "SELECT backfilled_to_block FROM shop.nft_contract WHERE contract_address = $1",
+        )
+        .bind(late)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(to, (s + 9_999) as i64, "only the in-flight window commits");
+        // A pause retains the owner's generation. Resume and fold the rest.
+        let resumed =
+            chain_walk::run_pass(&st.pool, &source.0, &ix, settings, &owner, None, &|_| {})
+                .await
+                .unwrap();
+        assert!(resumed.published, "{resumed:?}");
+        db.drop().await;
+    }
+
     /// A lane pays its windows' charge, never less than their sends, and
     /// reports their sends: with each window charging three, a budget of
     /// four backfills one window a pass where one charging what it sends
@@ -17778,56 +17926,13 @@ mod compare_sources_tests {
             let Some(db) = ScratchDb::create().await else {
                 return;
             };
-            let s = Deployments::mainnet(ChainNet::Matic).start;
-            let c1 = "0x00000000000000000000000000000000000000c1";
-            let late = "0x00000000000000000000000000000000000000c3";
-            seed_collection(
-                &db.pool,
-                "matic",
-                c1,
-                s + 100,
-                "urn:decentraland:matic:collections-v2:0xc1",
-                "Pirates",
-            )
-            .await;
-            let chain = FakeChain::new(
-                s + 30_000,
-                vec![
-                    transfer(c1, ZERO, ALICE, v2_token(0, 1), s + 200, 0),
-                    transfer(late, ZERO, ALICE, v2_token(0, 7), s + 1_500, 0),
-                ],
-                10_000,
-                1_000,
-            );
-            let url = serve(chain.clone()).await;
-            let st = state_over(db.pool.clone(), &url, index_settings(4, 10_000), false);
-            for _ in 0..40 {
-                if pass(&st, &url, &NftIndex::new(ChainNet::Matic))
-                    .await
-                    .published
-                {
-                    break;
-                }
-            }
-            seed_collection(
-                &db.pool,
-                "matic",
-                late,
-                s + 1_000,
-                "urn:decentraland:matic:collections-v2:0xc3",
-                "Late",
-            )
-            .await;
-            // The pass that walks the new blocks learns the late
-            // collection; the next one runs its lane.
-            *chain.head.lock() = s + 30_100;
-            pass(&st, &url, &NftIndex::new(ChainNet::Matic)).await;
+            let (chain, url, st, late, s) = caught_up_with_owed_lane(&db, 4).await;
             let ix = NftIndex::new(ChainNet::Matic);
             let rpc = chain_walk::RpcSource::new(Rpc::at(&st.http, &url));
             let owner = chain_walk::test_owner(&st.pool, &ix, &st.settings.market.indexes).await;
             let before = chain.requests.load(Ordering::SeqCst);
             let out = if let Some(factor) = charging {
-                let source = Charging(rpc, factor);
+                let source = Charging(rpc, factor, None);
                 chain_walk::run_pass(
                     &st.pool,
                     &source,
