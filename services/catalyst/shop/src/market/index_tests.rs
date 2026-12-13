@@ -7718,6 +7718,120 @@ async fn ethereum_names_v1_wearables_land_data_and_the_land_routes() {
 }
 
 #[tokio::test]
+async fn the_window_end_supplies_only_missing_times_for_its_own_hash() {
+    let http = crate::http::Outbound::for_tests();
+    let address = "0x00000000000000000000000000000000000000c1";
+    let groups = [chain_walk::LogGroup {
+        addresses: vec![address.into()],
+        topics: json!([]),
+    }];
+    for (strip_hash, strip_time, prior_blocks, expected_batches) in [
+        (false, true, 0, 0),
+        (true, true, 0, 1),
+        (false, false, 0, 0),
+        (false, true, 1, 1),
+        (false, true, 100, 1),
+        (true, true, 100, 2),
+    ] {
+        let mut logs = vec![
+            transfer(address, ZERO, ALICE, v2_token(0, 1), 101, 0),
+            transfer(address, ZERO, BOB, v2_token(0, 2), 101, 1),
+        ];
+        for block in 101 - prior_blocks..101 {
+            logs.push(transfer(address, ZERO, CARL, v2_token(0, 3), block, 0));
+        }
+        let chain = FakeChain::new(110, logs, 1000, 100);
+        chain.strip_block_hash.store(strip_hash, Ordering::SeqCst);
+        chain.strip_timestamps.store(strip_time, Ordering::SeqCst);
+        let url = serve(chain.clone()).await;
+        let source = chain_walk::RpcSource::new(Rpc::at(&http, &url));
+        let mut chunk = 100;
+        let read = chain_walk::read_window(&source, 1, 101, &groups, &mut chunk, &mut None, None)
+            .await
+            .unwrap();
+        assert_eq!(read.times[&101], time_of(101));
+        for block in 101 - prior_blocks..101 {
+            assert_eq!(read.times[&(block as i64)], time_of(block));
+        }
+        if prior_blocks == 1 {
+            assert!(
+                chain
+                    .calls
+                    .lock()
+                    .iter()
+                    .any(|tag| tag == "batch [header 100]")
+            );
+        }
+        assert_eq!(read.window.logs[0].block_timestamp.is_none(), strip_time);
+        assert_eq!(chain.batches.load(Ordering::SeqCst), expected_batches);
+        assert_eq!(read.requests, 3 + expected_batches);
+        assert_eq!(chain.requests.load(Ordering::SeqCst), read.requests);
+
+        if !strip_hash && strip_time && prior_blocks == 0 {
+            // A log from the new fork cannot borrow the opening fork's time.
+            // Fetch its timestamp, then reject the changed closing bracket.
+            chain
+                .first_header_hash
+                .lock()
+                .insert(101, chain.hash_of(100));
+            chain.calls.lock().clear();
+            let result =
+                chain_walk::read_window(&source, 1, 101, &groups, &mut chunk, &mut None, None)
+                    .await;
+            assert!(result.err().unwrap().to_string().contains("chain changed"));
+            assert!(
+                chain
+                    .calls
+                    .lock()
+                    .iter()
+                    .any(|tag| tag == "batch [header 101]")
+            );
+        }
+        chain.first_header_time.lock().insert(101, time_of(101) + 1);
+        let result =
+            chain_walk::read_window(&source, 1, 101, &groups, &mut chunk, &mut None, None).await;
+        assert!(result.err().unwrap().to_string().contains("chain changed"));
+    }
+}
+
+#[tokio::test]
+async fn a_window_timestamp_requires_the_right_block_and_never_overrides_a_supplied_time() {
+    let http = crate::http::Outbound::for_tests();
+    let chain = FakeChain::new(110, vec![], 1000, 100);
+    let url = serve(chain.clone()).await;
+    let source = chain_walk::RpcSource::new(Rpc::at(&http, &url));
+    let header = crate::chain_index::rpc::BlockHeader {
+        number: 101,
+        hash: chain.hash_of(101),
+        timestamp: time_of(101),
+    };
+    let mut log = log_at(ALICE, vec![], vec![], 101, 0);
+    log.block_timestamp = None;
+    log.block_hash = Some(chain.hash_of(100));
+    let read = chain_walk::window_times(&source, std::slice::from_ref(&log), &header)
+        .await
+        .unwrap();
+    assert_eq!((read.requests, read.value[&101]), (1, time_of(101)));
+
+    log.block_hash = Some(header.hash.clone());
+    log.block_number = "0x64".into();
+    let shorter = chain_walk::window_times(&source, std::slice::from_ref(&log), &header)
+        .await
+        .unwrap();
+    assert_eq!((shorter.requests, shorter.value[&100]), (1, time_of(100)));
+    assert!(!shorter.value.contains_key(&101));
+
+    log.block_number = "0x65".into();
+    let mut supplied = log.clone();
+    supplied.block_timestamp = Some("0x2a".into());
+    log.log_index = "0x1".into();
+    let mixed = chain_walk::window_times(&source, &[supplied, log], &header)
+        .await
+        .unwrap();
+    assert_eq!((mixed.requests, mixed.value[&101]), (0, 42));
+}
+
+#[tokio::test]
 async fn block_times_missing_from_the_logs_come_from_batched_headers() {
     let Some(db) = ScratchDb::create().await else {
         return;
@@ -16981,6 +17095,26 @@ mod compare_sources_tests {
         );
         chain.finalized_lag.store(10, Ordering::SeqCst);
         chain
+    }
+
+    #[tokio::test]
+    async fn source_comparison_reuses_the_same_end_header_as_the_walk() {
+        let Some(db) = ScratchDb::create().await else {
+            return;
+        };
+        let chain = chain();
+        chain.strip_timestamps.store(true, Ordering::SeqCst);
+        let rpc = serve(chain.clone()).await;
+        let portal = serve_portal(chain.clone(), Quirks::default()).await;
+        let r = compare(&db, &rpc, &portal, 101, 120).await;
+        assert_eq!(r.outcome, "equal", "{r:#?}");
+        assert_eq!(r.totals.rpc_logs, 1);
+        assert_eq!(chain.batches.load(Ordering::SeqCst), 0);
+        let r = compare(&db, &rpc, &portal, 101, 121).await;
+        assert_eq!(r.outcome, "equal", "{r:#?}");
+        assert_eq!(r.totals.rpc_logs, 1);
+        assert_eq!(chain.batches.load(Ordering::SeqCst), 1);
+        db.drop().await;
     }
 
     #[test]

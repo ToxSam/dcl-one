@@ -146,6 +146,20 @@ excluding held and cancelled folds. The p95 over 15 minutes is
 on successful publications. Check its sample count and cursor freshness
 together since a projection unable to publish emits no new lag samples.
 
+**Window timestamps.** Solo walks, shared walks and the RPC side of
+`compare-sources` reuse the opening
+header's time for trailing logs that lack a timestamp and name its exact
+height and hash. The closing header still has to match. A loopback window
+read with no checkpoint used two header requests and one log request.
+With timestamps omitted and hashes withheld, one distinct log block added
+one HTTP batch and 101 distinct blocks added two batches. Supplying matching
+hashes removed the batch in the first case and left one 100-header batch
+in the second. With two distinct blocks, one batch of two headers
+became one batch containing only the earlier header. The HTTP count stayed
+the same. Logs with timestamps saved no
+requests. These counts exclude setup and publication. Provider billing and
+the fraction of windows with a matching untimed last block remain unknown.
+
 **Grouped routing allocations (2026-12-12).** A standalone optimized Rust
 fixture routed 10,000 logs to three filters in order. Each log had a
 lowercase address, two lowercase topics, a 256-byte data string and both
