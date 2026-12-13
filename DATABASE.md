@@ -8345,6 +8345,15 @@ fold record, a publish and a rewind; the table stays at a dozen rows.
 Publication also clears acknowledged projection writes. See
 [Fold-written projections and their publication](#fold-written-projections-and-their-publication).
 
+For rentals, NFTs and sales, `EventLog::prepare` uses the fold's existing
+transaction to refresh statistics and select the same exclusive lower bound
+for every event query. A missing bound means rebuild from the start. A
+rebuild never calls an incremental work probe. A probe failure aborts the
+transaction. An empty rental or NFT probe skips only event-driven output.
+Each network's bid fold drains that network's seller and acceptance repairs
+even when its sales cursor has no new events. Ownership fences, generation
+changes and publication checks remain in their domain-specific lock order.
+
 A catalogue database serves one Ethereum/Polygon pair. The NFT worker uses
 `MARKETPLACE_INDEX_CHAIN_ID_ETHEREUM` and `MARKETPLACE_INDEX_CHAIN_ID_MATIC`
 to select mainnet (1/137) or Sepolia/Amoy (11155111/80002). Its RPC must
