@@ -4873,6 +4873,10 @@
           "kind": "regular"
         },
         {
+          "name": "photoInfoPanel.ts",
+          "kind": "regular"
+        },
+        {
           "name": "publicReels.ts",
           "kind": "regular"
         },
@@ -17080,11 +17084,11 @@
     },
     {
       "path": "library/ui/apps/hud/design/Toast.module.css",
-      "sha256": "682cb085d55373838369fa90b009cd13ae4c6622f9ac636b69e878051706bb3e"
+      "sha256": "d83a009a6b54ba9d655d30f4e7433228321c13fb6cd7f7a81390049e60978c4f"
     },
     {
       "path": "library/ui/apps/hud/design/Toast.tsx",
-      "sha256": "19f7ef32e6d44ad546ee5e76373f77b677a9dc66b17584d098d522888aabee75"
+      "sha256": "1114808774021bbb82b6bbde7f740e08d354e78b04fbff072a6f082541a2e2d5"
     },
     {
       "path": "library/ui/apps/hud/design/WearableCard.tsx",
@@ -17628,7 +17632,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/gallery/GalleryPage.tsx",
-      "sha256": "6fc2f95a2925e2f3e1862480eaabf78e59bda0533d15df1d78491dcccdc750f1"
+      "sha256": "1b630d73be95d79c607b7625480eff68a8b0424f429512f6ac2c51ccb1fbe0d0"
     },
     {
       "path": "library/ui/apps/hud/features/gallery/PassportPhotos.module.css",
@@ -17644,7 +17648,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/gallery/PhotoDetail.tsx",
-      "sha256": "e1777e0094670c263325576b88e9c1aabe20167c82243f6ef69f3ba7d3039d99"
+      "sha256": "0ddcd5e9b4bec64d24f78db2286b770001a69bb49a7fa71c1a691c05390918d9"
     },
     {
       "path": "library/ui/apps/hud/features/gallery/PhotoPersonRow.tsx",
@@ -17659,16 +17663,20 @@
       "sha256": "5238fb6d0bdd31a7b3331d3ad23f8615da245a66eb050d5d2ba218b908bd4255"
     },
     {
+      "path": "library/ui/apps/hud/features/gallery/photoInfoPanel.ts",
+      "sha256": "f4b5ad65ba1804aa23519d9aeead509497b61a60ff72e13a8b79d8785a2b6f68"
+    },
+    {
       "path": "library/ui/apps/hud/features/gallery/publicReels.ts",
       "sha256": "d3b3b6f8c38728f342fe8cf8f0962e3d030b9ed131bca9cf5d036c16b2e8b466"
     },
     {
       "path": "library/ui/apps/hud/features/gallery/reelActions.ts",
-      "sha256": "8baa3b0da1639dedd9dcc82ce7ca1eef764f83bc0ce81d2e33e54aef3d95e836"
+      "sha256": "5b3f9a6739202c16b11d93a76ac38a797d215f96e306d782dfa8fb0137a734df"
     },
     {
       "path": "library/ui/apps/hud/features/gallery/reelBatch.ts",
-      "sha256": "2ec7289e0d6b70991fe0bf729e4ccfa760238728e909f33f25c7e24a0716e6f0"
+      "sha256": "03fdf5ada7e9bfdae81ed024951fd65887f5facad0fa8f3ec313f9abe3947e8d"
     },
     {
       "path": "library/ui/apps/hud/features/gallery/useOwnReelActions.ts",
@@ -19012,7 +19020,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/gallery.page.test.tsx",
-      "sha256": "b786e28ffbd112a470a20b419d9d8b8ff05acfb8d30c33d8938fe3c357068b91"
+      "sha256": "0d7e271571ffd7fa01c8e877fd934797b303bdf8ef73fd76839584b0f37bc921"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/gallery.test.tsx",
@@ -19388,7 +19396,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/photoDetail.test.tsx",
-      "sha256": "b2db4f55cc0cc082d52e898e6e3c4b026332c20fe4995939826e7b9d4dc4b51d"
+      "sha256": "c413b8907d5560bbef79311aabee49ddbed71ccb547348ea9d54316a2881a88e"
     },
     {
       "path": "library/ui/apps/hud/test/placesBrowser.test.tsx",
@@ -19436,7 +19444,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/reelActions.test.ts",
-      "sha256": "d705de75ee82c5bc81316b1cea3959bb5d25fcceb2c4ac1dc8fe6a17c22ced41"
+      "sha256": "648693acfc360b80fa54ba0db20ed17204ef999c7439e0f1468648f8926f2164"
     },
     {
       "path": "library/ui/apps/hud/test/reelBatch.test.ts",
@@ -19512,7 +19520,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/toastHost.test.tsx",
-      "sha256": "b5d4a928a43dd9b7f7223ccce000314fb68faca3dbc1cc1745edab253ff42963"
+      "sha256": "c290004b4ee03ab150c065d2b004fa86a748a7e8d7b268e322037a8349fe3002"
     },
     {
       "path": "library/ui/apps/hud/test/untrustedLaunchGate.test.tsx",
@@ -38332,6 +38340,21 @@
     },
     {
       "from": "library/ui/apps/hud/features/gallery/PhotoDetail.tsx",
+      "to": "library/ui/apps/hud/features/gallery/photoInfoPanel.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/gallery/PhotoDetail.tsx",
+      "to": "library/ui/apps/hud/features/gallery/photoInfoPanel.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/gallery/PhotoDetail.tsx",
+      "to": "library/ui/apps/hud/features/gallery/photoInfoPanel.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/gallery/PhotoDetail.tsx",
       "to": "library/ui/apps/hud/features/gallery/reelActions.ts",
       "kind": "native:runtime"
     },
@@ -60337,6 +60360,21 @@
     },
     {
       "from": "library/ui/apps/hud/test/hosted/gallery.page.test.tsx",
+      "to": "library/ui/apps/hud/features/gallery/reelActions.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/gallery.page.test.tsx",
+      "to": "library/ui/apps/hud/features/gallery/reelActions.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/gallery.page.test.tsx",
+      "to": "library/ui/apps/hud/features/gallery/reelActions.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/gallery.page.test.tsx",
       "to": "library/ui/apps/hud/test/harness.tsx",
       "kind": "native:runtime"
     },
@@ -65793,6 +65831,21 @@
     {
       "from": "library/ui/apps/hud/test/photoDetail.test.tsx",
       "to": "library/ui/apps/hud/features/gallery/PhotoDetail.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/photoDetail.test.tsx",
+      "to": "library/ui/apps/hud/features/gallery/photoInfoPanel.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/photoDetail.test.tsx",
+      "to": "library/ui/apps/hud/features/gallery/photoInfoPanel.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/photoDetail.test.tsx",
+      "to": "library/ui/apps/hud/features/gallery/photoInfoPanel.ts",
       "kind": "test:runtime"
     },
     {
@@ -93433,6 +93486,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/features/gallery/ReelGrid.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/features/gallery/photoInfoPanel.ts",
       "kind": "type"
     },
     {
