@@ -22409,11 +22409,11 @@
     },
     {
       "path": "library/ui/components/Modal/Modal.module.css",
-      "sha256": "29c2de1ce47d0783e1f2d583d4384b9ceb3fe99fe73558e38117f9b6c20ff24e"
+      "sha256": "0e504b15da4107910620ee789236cfd7cd4d74cc0d07023eb0be6ce3ebb92d42"
     },
     {
       "path": "library/ui/components/Modal/Modal.tsx",
-      "sha256": "0c6721f9e1d8415cb1e063a13ac4d64dd3e97482caded0391e8fb043e491faad"
+      "sha256": "0bce16393fd3a1cc24c0e88c78c72757ba3c0cdbccba0e3ba4ac3805850c9d4d"
     },
     {
       "path": "library/ui/components/Modal/useMobileDialogMotion.ts",
