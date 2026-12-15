@@ -18201,7 +18201,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/permissions/PermissionDialog.tsx",
-      "sha256": "65bd21e4e53f1cc5767e56b0d95c134c454c9a0da4a016e101d2864bf3615377"
+      "sha256": "de46cae31e58a4b7c634bd9625d9f18ce22f8ba141b5cfe27150e71cd8764ad7"
     },
     {
       "path": "library/ui/apps/hud/features/permissions/PermissionsPopover.module.css",
