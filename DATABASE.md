@@ -1591,8 +1591,21 @@ Workload (expected, not measured):
   of the bake realm, at most 200 rows, at most once in 10 seconds a replica
   whether the read succeeds or not. One caller reads; callers that arrive
   meanwhile, and a failed read, answer the last rows read.
-- **Sweep.** Every replica with the bake realm runs one `DELETE` and one
-  `UPDATE` an hour (`imposters-bake-sweep`) that scan the table.
+- **Sweep.** Each server with the row queue registers
+  `imposters-bake-sweep` in `file-maintenance`. Any of these servers,
+  including an API replica without a renderer, can hold its independent
+  lease. On acquisition and hourly after completion the holder first deletes
+  obsolete rows, then requeues abandoned bakes. Each phase takes up to 16
+  batches of 256 rows in primary key order across realms. Progress shows
+  `capped` when either phase fills all 16 batches. Any remaining work waits
+  for the next pass. Each transaction uses `FOR UPDATE SKIP LOCKED` and
+  checks the lease generation before commit.
+  A failed check rolls back that batch. Skipped rows remain eligible on the
+  next pass. With `JOB_LEASES_ENABLED=false`, every server with the row queue
+  runs the same pass without a fence on startup and hourly after completion,
+  including API-only replicas. PostgreSQL skips rows another transaction
+  still holds locked and rechecks state and age for rows another transaction
+  changed and committed.
 
 Invariants:
 
