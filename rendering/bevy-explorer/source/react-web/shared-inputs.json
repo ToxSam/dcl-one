@@ -21162,11 +21162,11 @@
     },
     {
       "path": "library/ui/apps/sites/chrome/NavManaBalance.module.css",
-      "sha256": "d2bfbf545069ec154b202663f68307124de053563726e34f7eb111563574c96b"
+      "sha256": "64ba9455666faa60e0a1e7da65b951a88bca5956d2d305394f276912b1ebafde"
     },
     {
       "path": "library/ui/apps/sites/chrome/NavManaBalance.tsx",
-      "sha256": "cd5ee55064384b8c9f92d52093b5431e2e443a4850b0c7674e491c0497ac7cbc"
+      "sha256": "a2d5c07a186c20e4296bdab770fda8928fe7cb2461c9f87c56078d144faa2628"
     },
     {
       "path": "library/ui/apps/sites/chrome/SitesFooter.module.css",
@@ -22510,7 +22510,7 @@
     },
     {
       "path": "library/ui/components/NavBar/NavBar.module.css",
-      "sha256": "c693917ad0de8fcd16bbcd94c28970c2ed55902cbe5b4cd28d2c5acdd6cf3a80"
+      "sha256": "15116b8b761014b0c848acb372e8fda03fb877effebd2ef211320bee3dc9db21"
     },
     {
       "path": "library/ui/components/NavBar/NavBar.navigation.ts",
@@ -22518,15 +22518,15 @@
     },
     {
       "path": "library/ui/components/NavBar/NavBar.profile.module.css",
-      "sha256": "0fd443000dfa1c0d894164e0b1f6053f0a6d227b2d6ed8f4b71265f84abc7790"
+      "sha256": "e033032513b00dd717bef64ae3664835b0ba327a91a7355e08eaa9f7129bcfb0"
     },
     {
       "path": "library/ui/components/NavBar/NavBar.tsx",
-      "sha256": "f0212e10c8c63c52918ae08242a4302f962bdf23aafea034c7632e5a8553b1bf"
+      "sha256": "eecf3d184ab75f3a8ff846a9bf3a2f8add274b126b7f294beeaff2b6ad4f1c1e"
     },
     {
       "path": "library/ui/components/NavCreditsBalance/NavCreditsBalance.module.css",
-      "sha256": "9de5eb9caca0c2945094fcdb93ec86407dbb8b16b0375c35a07a4aed464b4deb"
+      "sha256": "86ae7a3dfd79434b9a341ed66cbc861f246e4618446bc95c571546b02bec363c"
     },
     {
       "path": "library/ui/components/NavCreditsBalance/NavCreditsBalance.tsx",
@@ -88788,6 +88788,21 @@
     },
     {
       "from": "library/ui/components/NavBar/NavBar.tsx",
+      "to": "library/ui/assets/credits-coin.svg",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/NavBar/NavBar.tsx",
+      "to": "library/ui/assets/credits-coin.svg",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/NavBar/NavBar.tsx",
+      "to": "library/ui/assets/credits-coin.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/NavBar/NavBar.tsx",
       "to": "library/ui/components/CopyFeedback/CopyFeedback.tsx",
       "kind": "native:runtime"
     },
@@ -88848,6 +88863,21 @@
     },
     {
       "from": "library/ui/components/NavBar/NavBar.tsx",
+      "to": "library/ui/components/ProfilePic/ConnectionStatus.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/NavBar/NavBar.tsx",
+      "to": "library/ui/components/ProfilePic/ConnectionStatus.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/NavBar/NavBar.tsx",
+      "to": "library/ui/components/ProfilePic/ConnectionStatus.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/NavBar/NavBar.tsx",
       "to": "library/ui/foundations/icons/general.tsx",
       "kind": "native:runtime"
     },
@@ -88874,21 +88904,6 @@
     {
       "from": "library/ui/components/NavBar/NavBar.tsx",
       "to": "library/ui/foundations/icons/menus.tsx",
-      "kind": "test:runtime"
-    },
-    {
-      "from": "library/ui/components/NavBar/NavBar.tsx",
-      "to": "library/ui/foundations/icons/shop.tsx",
-      "kind": "native:runtime"
-    },
-    {
-      "from": "library/ui/components/NavBar/NavBar.tsx",
-      "to": "library/ui/foundations/icons/shop.tsx",
-      "kind": "production:runtime"
-    },
-    {
-      "from": "library/ui/components/NavBar/NavBar.tsx",
-      "to": "library/ui/foundations/icons/shop.tsx",
       "kind": "test:runtime"
     },
     {
