@@ -38,6 +38,7 @@
 //! guard (a durable claim on the row, a compare against a value read).
 
 mod dispatch;
+pub mod file_maintenance;
 mod instrumentation;
 mod wake;
 pub use instrumentation::FAMILIES;
@@ -83,6 +84,9 @@ pub struct JobReport {
 struct Trace {
     // A healthy standby poll clears a lease error independently of pass errors.
     lease_error: Option<String>,
+    // An operation keeps its history across ownership changes. The parent
+    // only reports pass errors from the current lease.
+    awaiting_first_pass: bool,
     progress_version: u64,
     progress: Option<String>,
     last_error: Option<String>,
@@ -334,6 +338,7 @@ pub struct Jobs {
     first_pass_now: bool,
     wakes: wake::Wakes,
     deliveries: Mutex<dispatch::Deliveries>,
+    files: Mutex<dispatch::FileOperations>,
 }
 
 impl Default for Jobs {
@@ -355,6 +360,7 @@ impl Jobs {
             first_pass_now: false,
             wakes: wake::Wakes::default(),
             deliveries: Mutex::default(),
+            files: Mutex::default(),
         }
     }
 
@@ -373,6 +379,7 @@ impl Jobs {
             first_pass_now: false,
             wakes: wake::Wakes::default(),
             deliveries: Mutex::default(),
+            files: Mutex::default(),
         }
         .with_wake_pool(pool);
         let keepalive = leases.settings.keepalive;
