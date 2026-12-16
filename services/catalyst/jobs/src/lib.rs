@@ -42,6 +42,7 @@
 mod dispatch;
 pub mod file_maintenance;
 mod instrumentation;
+pub mod shared_cache;
 mod wake;
 pub use instrumentation::FAMILIES;
 pub use wake::notify;
@@ -339,6 +340,7 @@ pub struct Jobs {
     standby_jobs: &'static [&'static str],
     first_pass_now: bool,
     wakes: wake::Wakes,
+    caches: Mutex<shared_cache::Caches>,
     deliveries: Mutex<dispatch::Deliveries>,
     files: Mutex<dispatch::FileOperations>,
 }
@@ -361,6 +363,7 @@ impl Jobs {
             standby_jobs: &[],
             first_pass_now: false,
             wakes: wake::Wakes::default(),
+            caches: Mutex::default(),
             deliveries: Mutex::default(),
             files: Mutex::default(),
         }
@@ -380,6 +383,7 @@ impl Jobs {
             standby_jobs: &[],
             first_pass_now: false,
             wakes: wake::Wakes::default(),
+            caches: Mutex::default(),
             deliveries: Mutex::default(),
             files: Mutex::default(),
         }
