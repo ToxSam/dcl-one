@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 
-use crate::config::Config;
+use crate::config::{Config, FleetRequirement};
 use crate::content::sync::{SyncSettings, worker};
 use crate::social::{badges, communities};
 use crate::{
@@ -1236,6 +1236,9 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
             .with_name_deny_list(worlds.names.clone())
             .with_name_authority(market.authorizing_names.clone()),
     );
+    config
+        .node
+        .check_world_owner_sources(market.authorizing_names.is_some(), policy.ens_enabled())?;
     worlds.attach_policy(policy.clone());
     // A world read-through holds each mirrored scene's signer to this policy and shares the
     // content read-through's download bound.
@@ -1441,6 +1444,15 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
         &explore,
         analytics,
         referral,
+    )?;
+    let mail = &social.notifications.email;
+    config.node.check_fleet_requirement(
+        FleetRequirement::NotificationMail,
+        mail.notifications_configured() && mail.has_signing_key(),
+    )?;
+    config.node.check_fleet_requirement(
+        FleetRequirement::PurchaseReceipts,
+        stage5_ops.credits.settings.writes_enabled && mail.html_configured(),
     )?;
     social
         .rpc
