@@ -679,7 +679,8 @@ A missed publication retries on the next tick. Each job's `detailSampledAt` reco
 the database time of that full sample. Older rows use the heartbeat time, since
 their publishers wrote both together. The snapshot holds at most 512 jobs, bounded text fields and 4 MiB;
 the sample-time index supports deletion of at most 128 rows older than 24 hours
-every five minutes per publisher. Reads consider at most 128 recent processes and return at most
+every five minutes per publisher. Each prune skips rows held by a concurrent
+heartbeat or prune with `FOR UPDATE SKIP LOCKED`. Reads consider at most 128 recent processes and return at most
 4,096 jobs, reporting truncation. The API's `sampledAt` and `stale` now
 describe the process heartbeat, also returned as `heartbeatAt`. Heartbeats are
 stale after 30 seconds. Job details become stale with the heartbeat or after 90 seconds.
@@ -5119,6 +5120,21 @@ policy, stop workers using the previous policy before starting the replacement s
 During the first upgrade, drain or upgrade every older fleet worker without mail
 credentials before letting delivery resume. An older worker can still acquire the
 delivery lease and permanently skip pending alerts. Previously skipped rows remain terminal.
+
+The leased coupon state refresh selects up to 200 live or upcoming coupons per
+pass. Successful observations keep their compare-and-set on
+`shop.coupon_state.checked_at`. A failed read or write records the pass start
+in `shop.coupon_refresh_failure` in one batch, with at most one row per
+affected coupon, deleted with its parent. No state row is fabricated.
+Selection, failure attempts and successful checks use the PostgreSQL UTC
+clock. Both stored timestamps have millisecond precision. An equal or newer
+successful check takes precedence over the failure. A newer failure waits at
+least a minute from selection and moves behind older attempts even after
+the delay expires.
+Selection still scans the small live set. Ties use the coupon ID. An outage of
+the scheduling write fails the pass and the existing job backoff applies.
+Run `catalyst schema migrate` before deploying the new worker. The additive
+object pass creates the failure table, which older workers ignore.
 
 The favorite-discount announcement (`shop::coupons::favorites`) reads a user's
 recent `item_discounted` notices and inserts the new ones in one transaction
