@@ -801,17 +801,20 @@ fn walk_staging(
         for entry in entries {
             let entry = entry.inspect_err(|_| sweep.incomplete = true);
             let Ok(entry) = entry else { continue };
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            // Most entries are published blobs. Build paths only for staging candidates.
+            let filename = entry.file_name();
+            let Some(name) = filename.to_str() else {
                 continue;
             };
-            let path = entry.path();
             if name.ends_with(STAGING_SUFFIX) {
+                let path = entry.path();
                 match staging_owner(&path) {
                     Some(owner) if is_unowned(&path, &owner) => sweep.unowned += 1,
                     Some(_) => {}
                     None => sweep.unknown += 1,
                 }
             } else if name.ends_with(STAGING_OWNER_SUFFIX) {
+                let path = entry.path();
                 match owned_staging(&path) {
                     Some(staging) => match reclaim(&path, &staging, min_age) {
                         Ok(true) => sweep.swept += 1,
