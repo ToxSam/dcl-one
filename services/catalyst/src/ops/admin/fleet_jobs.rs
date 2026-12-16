@@ -156,6 +156,7 @@ impl Publisher {
     ) -> sqlx::Result<()> {
         let mut reports = jobs.report();
         reports.extend(jobs.file_maintenance_reports());
+        reports.extend(jobs.expiry_reports());
         reports.extend(jobs.delivery_reports());
         reports.extend(jobs.cache_reports());
         let mut held = jobs.leases().map(|l| l.observations()).unwrap_or_default();
@@ -212,11 +213,12 @@ fn samples(
 ) -> (Vec<JobSample>, bool) {
     let leases = jobs.leases();
     let by_name: HashMap<_, _> = held.iter().map(|h| (h.name.as_str(), h)).collect();
-    let file_handlers: HashSet<_> = jobs
+    let mut maintenance_handlers: HashSet<_> = jobs
         .file_maintenance_reports()
         .into_iter()
         .map(|r| r.name)
         .collect();
+    maintenance_handlers.extend(jobs.expiry_names());
     let mut matched = HashSet::new();
     let mut handlers = jobs.delivery_names();
     handlers.extend(jobs.cache_reports().into_iter().map(|r| r.name));
@@ -245,7 +247,7 @@ fn samples(
                 name: bounded_text(&j.name, 128),
                 state: match j.state {
                     JobState::Running
-                        if handlers.contains(&j.name) || file_handlers.contains(&j.name) =>
+                        if handlers.contains(&j.name) || maintenance_handlers.contains(&j.name) =>
                     {
                         "handler"
                     }
@@ -658,7 +660,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dispatch_reports_one_local_job_and_identifies_its_held_handler_lease() {
+    async fn dispatch_reports_local_jobs_and_identifies_their_held_handler_leases() {
         let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
             return;
         };
@@ -673,28 +675,38 @@ mod tests {
                 std::future::ready(Ok(()))
             },
         );
+        let expired = Arc::new(tokio::sync::Notify::new());
+        let signal = expired.clone();
+        jobs.register_expiry(
+            "test-expiry",
+            PeriodicCfg::every(Duration::from_secs(60)),
+            move |_| {
+                signal.notify_one();
+                std::future::ready(Ok(()))
+            },
+        );
+        jobs.start_expiry_dispatcher();
         jobs.start_notification_dispatcher();
-        tokio::time::timeout(Duration::from_secs(10), ran.notified())
-            .await
-            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            ran.notified().await;
+            expired.notified().await;
+        })
+        .await
+        .unwrap();
         publish(&pool, &jobs, Uuid::new_v4(), "replica")
             .await
             .unwrap();
         let report = read(&pool).await.unwrap();
-        let dispatcher = report
-            .jobs
-            .iter()
-            .find(|j| j.job.name == "notification-dispatch")
-            .unwrap();
-        assert!(!dispatcher.job.fleet_wide);
-        let handler = report
-            .jobs
-            .iter()
-            .find(|j| j.job.name == "test-email")
-            .unwrap();
-        assert_eq!(handler.job.state, "handler");
-        assert_eq!(handler.job.passes, 1);
-        assert_eq!(handler.lease_observation, "held");
+        for name in ["notification-dispatch", "expiry-dispatch"] {
+            let dispatcher = report.jobs.iter().find(|j| j.job.name == name).unwrap();
+            assert!(!dispatcher.job.fleet_wide);
+        }
+        for name in ["test-email", "test-expiry"] {
+            let handler = report.jobs.iter().find(|j| j.job.name == name).unwrap();
+            assert_eq!(handler.job.state, "handler");
+            assert_eq!(handler.job.passes, 1);
+            assert_eq!(handler.lease_observation, "held");
+        }
         assert!(jobs.shutdown(Duration::from_secs(5)).await.is_empty());
     }
 
