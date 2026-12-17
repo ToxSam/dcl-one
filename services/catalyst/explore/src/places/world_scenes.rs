@@ -135,18 +135,37 @@ impl PlacesComponent {
 
     /// Candidate keys are selected before joining deployments and validating
     /// parcels. UUID probes use the identity primary key; favorites use the
-    /// signed viewer's membership keys, never all active scene identities.
+    /// signed viewer's membership keys. Named place lookups use the world
+    /// key before applying the scene and parent visibility checks.
     pub(super) fn scene_list_source(
         &self,
         f: &super::PlaceListFilters,
         scenes: &[String],
     ) -> super::ListSource {
         use super::query::Bind;
-        if f.only_worlds || (!f.viewer_favorites_only && scenes.is_empty()) {
+        let named = f.places_table && !f.names.is_empty();
+        if f.only_worlds || (!named && !f.viewer_favorites_only && scenes.is_empty()) {
             return super::ListSource::catalogue();
         }
         let mut binds = vec![Bind::Text(self.content_public_url.clone())];
         let mut predicates = Vec::new();
+        let mut catalogue = String::new();
+        if named {
+            binds.push(Bind::TextArray(
+                f.names.iter().map(|name| name.to_lowercase()).collect(),
+            ));
+            predicates.push(format!("p.world_name = ANY(${})", binds.len()));
+            // Restrict both legs before materializing the catalogue. An active
+            // binding owns discovery even if visibility suppresses its scene.
+            catalogue = format!(
+                " AND lower(world_name) = ANY(${}) AND NOT EXISTS (
+                    SELECT 1 FROM explore.world_scene_place active_scene
+                    WHERE active_scene.active
+                      AND active_scene.world_name = lower(place_indexed.world_name)
+                 )",
+                binds.len()
+            );
+        }
         if !scenes.is_empty() {
             binds.push(Bind::UuidArray(
                 scenes
@@ -172,7 +191,7 @@ impl PlacesComponent {
         let shadowed = super::scene_identity::is_scene_id_sql("explore.place_indexed.id");
         super::ListSource {
             prefix: format!(
-                "WITH scene_catalogue AS (SELECT {columns}, false AS canonical_scene FROM explore.place_indexed WHERE NOT {shadowed} UNION ALL SELECT {columns}, true AS canonical_scene FROM ({rows}) scene_rows WHERE true {local}) "
+                "WITH scene_catalogue AS (SELECT {columns}, false AS canonical_scene FROM explore.place_indexed WHERE NOT {shadowed}{catalogue} UNION ALL SELECT {columns}, true AS canonical_scene FROM ({rows}) scene_rows WHERE true {local}) "
             ),
             relation: "scene_catalogue AS place_indexed",
             scene_projection: true,
@@ -536,6 +555,38 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{page}");
         assert_eq!(page["total"], 2);
         assert_eq!(page["data"].as_array().unwrap().len(), 1);
+        // The place list exposes the same identities as the scenes endpoint.
+        // A legacy scene with a different identity must not count twice.
+        let legacy = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO explore.place (id, base_position, raw) VALUES ($1, '0,0', $2)")
+            .bind(&legacy)
+            .bind(json!({"world": true, "world_name": world, "positions": ["0,0"]}))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let named = format!("/api/places?names={}", world.to_uppercase());
+        let (status, scenes) = get(&app, &named).await;
+        assert_eq!(status, StatusCode::OK, "{scenes}");
+        assert_eq!(scenes["total"], 2, "{scenes}");
+        for id in [&first, &second] {
+            assert!(
+                scenes["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["id"] == id.as_str())
+            );
+        }
+        let (_, by_name) = get(&app, &format!("{named}&positions=99,99")).await;
+        assert_eq!(by_name["total"], 2);
+        let (_, offset) = get(&app, &format!("{named}&offset=3")).await;
+        assert_eq!(offset["total"], 2);
+        assert_eq!(offset["data"], json!([]));
+        sqlx::query("DELETE FROM explore.place WHERE id = $1")
+            .bind(&legacy)
+            .execute(&pool)
+            .await
+            .unwrap();
         // No population is attached: the headcount is unknown, `null` and never 0.
         assert!(page["data"][0]["user_count"].is_null(), "{page}");
         // Attached and empty: the scenes are known to hold nobody.
@@ -814,6 +865,9 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        let (status, hidden) = get(&app, &format!("/api/places?names={mirrored}")).await;
+        assert_eq!(status, StatusCode::OK, "{hidden}");
+        assert_eq!(hidden["total"], 0);
         let (_, hidden_status) = signed(
             &app,
             "POST",
@@ -1169,6 +1223,15 @@ mod tests {
                 },
             ),
             (
+                "named-world",
+                super::super::PlaceListFilters {
+                    names: vec!["profile-1.dcl.eth".into()],
+                    places_table: true,
+                    limit: 100,
+                    ..Default::default()
+                },
+            ),
+            (
                 "ten-favorites",
                 super::super::PlaceListFilters {
                     viewer: Some("0xprofile".into()),
@@ -1197,7 +1260,13 @@ mod tests {
                 if let Some(viewer) = &filters.viewer {
                     query = query.bind(viewer);
                 }
-                let row = query.fetch_one(&pool).await.unwrap();
+                let (limit, offset) = super::super::page_bounds(&filters);
+                let row = query
+                    .bind(limit)
+                    .bind(offset)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
                 let plan: Value = sqlx::Row::get(&row, 0);
                 fn deployment_work(node: &Value) -> f64 {
                     let own = if node["Relation Name"] == "world_scenes" {
@@ -1212,7 +1281,11 @@ mod tests {
                         .map(|children| children.iter().map(deployment_work).sum::<f64>())
                         .unwrap_or(0.0)
                 }
-                let bound = if label == "one-scene" { 1.0 } else { 10.0 };
+                let bound = match label {
+                    "one-scene" => 1.0,
+                    "named-world" => 100.0,
+                    _ => 10.0,
+                };
                 assert!(
                     deployment_work(&plan[0]["Plan"]) <= bound,
                     "{label} must only inspect candidate deployments: {plan}"
