@@ -13271,7 +13271,7 @@ builds it from its own indexes.
   published block, and Shop's generation (the nft cursor's `reorg_rewinds`
   and `rebuilds`, and the newest order and name positions). The next pass
   reads only what changed since, applies it, and composes the whole grid
-  from the result in memory, so the rules stay one function (`compose`).
+  from the result in memory, so the rules stay one function (`compose_grid`).
   The held inputs belong to the process, not to the lease: a process that
   loses the job and takes it back continues from its own, and a process
   with none (a new one, or one that never ran the job) reads everything.
@@ -13290,7 +13290,7 @@ builds it from its own indexes.
   `(updated_block, updated_log)` names, read by primary key, 0 read as
   unknown (below, "The rights' time"). Every
   Estate `token_right` row that holds LAND, with its time read the same way
-  and the name of its latest
+  and the name and description of its latest
   `estate_data_event` at or before the snapshot cursor's `folded_block`
   (`estate_data_event_estate_idx`, one probe per estate), the bound the
   marks read it with: a document the walk committed past the fold shows
@@ -13420,6 +13420,25 @@ builds it from its own indexes.
   validators, even to a conditional request), naming the source the build
   recorded, or the grid itself (`map-grid`, no `configure`) before any
   build has.
+- **Live Estate metadata:** when the LAND snapshot has no document for
+  an Estate holding LAND, the build uses the Estate's `shop.land_data`
+  document if its `updated_block` is at or below the published LAND block.
+  Both the full and incremental Shop reads include that block and the
+  Estate description in the existing name query. A present LAND document
+  wins as a whole, including explicit clears. The private grid stores
+  `estateNames` and nonempty `estateDescriptions` by ID. An empty name
+  records a resolved, unnamed Estate. A parcel label may fill a tile but
+  never names the Estate. Dissolved Estates still use the LAND index.
+
+  A missing name entry means the answer is provisional. Older grids lack
+  `estateNames`. Old and new publishers can alternate revisions during a
+  rolling deployment until the new binary holds the lease. Also, Shop
+  keeps only the latest document. If that document is ahead of the LAND
+  fold and no LAND document is available, the name and description can
+  disappear for a revision and return when the fold catches up. While the
+  name is unresolved, the Estate and contract routes return `no-store`
+  without a validator. OpenSea prefers a stored answer, even stale, and
+  never writes the provisional result to its 30-day cache.
 - **Parcel metadata reads** (`land_map::parcel_data`, through
   `ShopLandMarket::parcel_data`): each parcel document request
   (`/v2/parcels/{x}/{y}`, the LAND registry's
