@@ -9,6 +9,7 @@ export enum TabType {
   VIDEO_CONTROL = 'VideoControl',
   SMART_ITEMS_CONTROL = 'SmartItemsControl',
   TEXT_ANNOUNCEMENT_CONTROL = 'TextAnnouncementControl',
+  LINK_BUTTONS_CONTROL = 'LinkButtonsControl',
   MODERATION_CONTROL = 'ModerationControl',
 }
 
@@ -56,6 +57,11 @@ export type State = {
       timestamp: number;
     }[];
     maxAnnouncements: number;
+  };
+  linkButtonsControl: {
+    draftName: string;
+    draftUrl: string;
+    editingId: string | undefined;
   };
   moderationControl: {
     showModalAdminList: boolean;

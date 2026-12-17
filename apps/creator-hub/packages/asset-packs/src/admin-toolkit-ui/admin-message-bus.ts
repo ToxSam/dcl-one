@@ -1,9 +1,9 @@
 /**
  * Admin Message Bus
  *
- * Secures admin-controlled components (VideoPlayer, TextAnnouncements) against
- * unauthorized CRDT overwrites by moving admin state changes to a separate
- * communication channel.
+ * Secures admin-controlled components (VideoPlayer, TextAnnouncements,
+ * LinkButtons) against unauthorized CRDT overwrites by moving admin state
+ * changes to a separate communication channel.
  *
  * Architecture:
  *
@@ -70,9 +70,17 @@ type AnnouncementState = {
   id: string;
 };
 
+type LinkButtonState = {
+  id: string;
+  name: string;
+  url: string;
+  hidden: boolean;
+};
+
 interface SyncStatePayload {
   video: Array<{ entity: number } & VideoState>;
   announcement: AnnouncementState | null;
+  linkButtons: LinkButtonState[];
 }
 
 type MessageHandler = (payload: any, sender: string) => void;
@@ -83,6 +91,8 @@ const MSG = {
   SET_VIDEO: 'admin:set-video',
   SET_ANNOUNCEMENT: 'admin:set-announcement',
   CLEAR_ANNOUNCEMENT: 'admin:clear-announcement',
+  SET_LINK_BUTTON: 'admin:set-link-button',
+  REMOVE_LINK_BUTTON: 'admin:remove-link-button',
   REQUEST_STATE: 'admin:request-state',
   SYNC_STATE: 'admin:sync-state',
   SYNC_ADMINS: 'admin:sync-admins',
@@ -112,6 +122,8 @@ export interface AdminMessageBusInstance {
   src(entity: Entity): string | undefined;
   emitSetAnnouncement(text: string, author?: string, id?: string): void;
   emitClearAnnouncement(): void;
+  emitSetLinkButton(button: LinkButtonState): void;
+  emitRemoveLinkButton(id: string): void;
   emitSyncAdmins(): void;
   updateAdminList(admins: SceneAdmin[]): void;
 }
@@ -152,12 +164,17 @@ export function initAdminMessageBus(
   let sceneAdmins = admins;
 
   const { VideoPlayer, SyncComponents } = getExplorerComponents(engine);
-  const { TextAnnouncements } = getComponents(engine);
+  const { TextAnnouncements, LinkButtons } = getComponents(engine);
 
   const authoritativeVideo = new Map<Entity, VideoState>();
   const pendingRestarts = new Map<Entity, { src: string; elapsed: number; skipTick: boolean }>();
   const restartPositions = new Map<Entity, { src: string; position: number }>();
   let authoritativeAnnouncement: AnnouncementState | null = null;
+  const authoritativeLinkButtons = new Map<string, LinkButtonState>();
+  // Cached array/signature of authoritativeLinkButtons, recomputed only on
+  // mutation, so the per-frame revert check below doesn't rebuild it every tick.
+  let authoritativeLinkButtonsArray: LinkButtonState[] = [];
+  let authoritativeLinkButtonsSignature = '[]';
   let adminHasActed = false;
   // True once we've applied authoritative state from a *remote* admin. Gates the
   // late-joiner REQUEST_STATE retry below (see the retry block for why).
@@ -341,6 +358,34 @@ export function initAdminMessageBus(
     adminHasActed = true;
   });
 
+  // Recomputes the cached array/signature from authoritativeLinkButtons and
+  // writes it to the LinkButtons component. Called after every mutation of
+  // the map (admin actions and SYNC_STATE application).
+  function applyAuthoritativeLinkButtons() {
+    authoritativeLinkButtonsArray = Array.from(authoritativeLinkButtons.values());
+    authoritativeLinkButtonsSignature = JSON.stringify(authoritativeLinkButtonsArray);
+    const lb = LinkButtons.getMutableOrNull(adminToolkitUiEntity);
+    if (!lb) return;
+    lb.links = authoritativeLinkButtonsArray;
+  }
+
+  onAdminMessage(MSG.SET_LINK_BUTTON, (payload: LinkButtonState, _sender) => {
+    authoritativeLinkButtons.set(payload.id, {
+      id: payload.id,
+      name: payload.name,
+      url: payload.url,
+      hidden: !!payload.hidden,
+    });
+    applyAuthoritativeLinkButtons();
+    adminHasActed = true;
+  });
+
+  onAdminMessage(MSG.REMOVE_LINK_BUTTON, (payload: { id: string }, _sender) => {
+    authoritativeLinkButtons.delete(payload.id);
+    applyAuthoritativeLinkButtons();
+    adminHasActed = true;
+  });
+
   // ── 4. State sync for late joiners ─────────────────────────────────────────
 
   function broadcastCurrentState() {
@@ -378,8 +423,12 @@ export function initAdminMessageBus(
     const ta = TextAnnouncements.getOrNull(adminToolkitUiEntity);
     const announcement = ta?.id ? { text: ta.text, author: ta.author ?? '', id: ta.id } : null;
 
-    if (video.length === 0 && !announcement) return;
-    emitMessage(MSG.SYNC_STATE, { video, announcement });
+    if (video.length === 0 && !announcement && authoritativeLinkButtonsArray.length === 0) return;
+    emitMessage(MSG.SYNC_STATE, {
+      video,
+      announcement,
+      linkButtons: authoritativeLinkButtonsArray,
+    });
   }
 
   onAdminMessage(MSG.SYNC_STATE, (payload: SyncStatePayload, sender) => {
@@ -416,6 +465,14 @@ export function initAdminMessageBus(
         ta.author = payload.announcement.author;
         ta.id = payload.announcement.id;
       }
+    }
+
+    if (payload.linkButtons?.length) {
+      authoritativeLinkButtons.clear();
+      for (const button of payload.linkButtons) {
+        authoritativeLinkButtons.set(button.id, button);
+      }
+      applyAuthoritativeLinkButtons();
     }
 
     adminHasActed = true;
@@ -584,6 +641,12 @@ export function initAdminMessageBus(
         mut.id = authoritativeAnnouncement.id;
       }
     }
+
+    const lb = LinkButtons.getOrNull(adminToolkitUiEntity);
+    if (lb && JSON.stringify(lb.links) !== authoritativeLinkButtonsSignature) {
+      const mut = LinkButtons.getMutable(adminToolkitUiEntity);
+      mut.links = authoritativeLinkButtonsArray;
+    }
   });
 
   // ── Instance ───────────────────────────────────────────────────────────────
@@ -614,6 +677,14 @@ export function initAdminMessageBus(
 
     emitClearAnnouncement() {
       emitMessage(MSG.CLEAR_ANNOUNCEMENT, {});
+    },
+
+    emitSetLinkButton(button: LinkButtonState) {
+      emitMessage(MSG.SET_LINK_BUTTON, button as unknown as Record<string, unknown>);
+    },
+
+    emitRemoveLinkButton(id: string) {
+      emitMessage(MSG.REMOVE_LINK_BUTTON, { id });
     },
 
     emitSyncAdmins() {

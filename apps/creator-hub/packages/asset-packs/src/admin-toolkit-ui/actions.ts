@@ -160,6 +160,27 @@ export function clearAnnouncements(): void {
   state.textAnnouncementControl.announcements = [];
 }
 
+// --- Link Buttons ---
+export function setLinkDraftName(name: string): void {
+  state.linkButtonsControl.draftName = name;
+}
+
+export function setLinkDraftUrl(url: string): void {
+  state.linkButtonsControl.draftUrl = url;
+}
+
+export function startEditLink(id: string, name: string, url: string): void {
+  state.linkButtonsControl.editingId = id;
+  state.linkButtonsControl.draftName = name;
+  state.linkButtonsControl.draftUrl = url;
+}
+
+export function cancelEditLink(): void {
+  state.linkButtonsControl.editingId = undefined;
+  state.linkButtonsControl.draftName = '';
+  state.linkButtonsControl.draftUrl = '';
+}
+
 // --- Moderation modals ---
 export function openAdminList(): void {
   state.moderationControl.showModalAdminList = true;
