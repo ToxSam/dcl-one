@@ -46,6 +46,7 @@ export const state: State = {
     draftName: '',
     draftUrl: '',
     editingId: undefined,
+    formKey: 0,
   },
   moderationControl: {
     showModalAdminList: false,

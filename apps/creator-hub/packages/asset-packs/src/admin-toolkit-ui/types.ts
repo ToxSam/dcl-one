@@ -62,6 +62,8 @@ export type State = {
     draftName: string;
     draftUrl: string;
     editingId: string | undefined;
+    /** Changes when the code, not the admin, fills the fields: they are mounted again to show it. */
+    formKey: number;
   };
   moderationControl: {
     showModalAdminList: boolean;

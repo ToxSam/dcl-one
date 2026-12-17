@@ -34,6 +34,13 @@
  *      the scene's screens when the bus starts. The server takes a write only
  *      from an owner or admin of the scene.
  *
+ *   6. Link buttons have no server copy. A reply from an admin is merged link by
+ *      link, the newest change winning, with the links that were removed: a
+ *      client that knows only some of them never clears the others. A reply from
+ *      a visitor is not applied. An admin's client only lists its links in the
+ *      panel (`ReportedLinks`), so an admin who reloads still finds what players
+ *      see, and posts them again with one press.
+ *
  * Sending uses communicationsController.send() directly rather than the
  * MessageBus class's emit(), because the class's internal flush queue drops
  * subsequent messages. Receiving uses MessageBus.on(), which registers on the
@@ -44,9 +51,16 @@ import type { Entity, IEngine, PBVideoPlayer } from '@dcl/ecs';
 import { MessageBus } from '@dcl/sdk/message-bus';
 import { send as commsSend } from '~system/CommunicationsController';
 import { getExplorerComponents } from '../components';
-import { getComponents, LIVEKIT_STREAM_SRC } from '../definitions';
+import { getComponents, LIVEKIT_STREAM_SRC, type LinkButton } from '../definitions';
 import type { IPlayersHelper } from '../types';
 import { isPreview } from './fetch-utils';
+import {
+  byId,
+  MAX_LINKS,
+  parseLinkButton,
+  ReportedLinks,
+  type VersionedLink,
+} from './link-buttons';
 import type { SceneAdmin } from './ModerationControl';
 import type { SceneScreenStore } from './scene-screens';
 import { CAST_SRC_PREFIX, getVideoPlayers } from './VideoControl/utils';
@@ -70,17 +84,13 @@ type AnnouncementState = {
   id: string;
 };
 
-type LinkButtonState = {
-  id: string;
-  name: string;
-  url: string;
-  hidden: boolean;
-};
+type RemovedLink = { id: string; at: number };
 
 interface SyncStatePayload {
   video: Array<{ entity: number } & VideoState>;
   announcement: AnnouncementState | null;
-  linkButtons: LinkButtonState[];
+  linkButtons: VersionedLink[];
+  removedLinkButtons: RemovedLink[];
 }
 
 type MessageHandler = (payload: any, sender: string) => void;
@@ -98,6 +108,8 @@ const MSG = {
   SYNC_ADMINS: 'admin:sync-admins',
 } as const;
 
+// Removed links that a client remembers, to pass the removal on to one that missed it.
+const MAX_REMOVED_LINKS = 50;
 const RESTART_PAUSE_SECONDS = 0.2;
 const REQUEST_RETRY_INTERVAL_MS = 1000;
 const MAX_REQUEST_ATTEMPTS = 10;
@@ -122,8 +134,16 @@ export interface AdminMessageBusInstance {
   src(entity: Entity): string | undefined;
   emitSetAnnouncement(text: string, author?: string, id?: string): void;
   emitClearAnnouncement(): void;
-  emitSetLinkButton(button: LinkButtonState): void;
+  /**
+   * Posts a link, or a change to one. `false`: nothing was posted, because the link has no name or
+   * no usable URL, or the scene already has `MAX_LINKS`.
+   */
+  emitSetLinkButton(button: LinkButton): boolean;
   emitRemoveLinkButton(id: string): void;
+  /** Links that players hold and this admin's client does not know, for the panel to list. */
+  reportedLinkButtons(): LinkButton[];
+  /** Posts links that players hold again, as this admin's. */
+  emitKeepLinkButtons(buttons: LinkButton[]): void;
   emitSyncAdmins(): void;
   updateAdminList(admins: SceneAdmin[]): void;
 }
@@ -170,10 +190,13 @@ export function initAdminMessageBus(
   const pendingRestarts = new Map<Entity, { src: string; elapsed: number; skipTick: boolean }>();
   const restartPositions = new Map<Entity, { src: string; position: number }>();
   let authoritativeAnnouncement: AnnouncementState | null = null;
-  const authoritativeLinkButtons = new Map<string, LinkButtonState>();
+  const authoritativeLinkButtons = new Map<string, VersionedLink>();
+  const removedLinkButtons = new Map<string, number>();
+  const reportedLinks = new ReportedLinks();
+  let reportedLinkButtons: LinkButton[] = [];
   // Cached array/signature of authoritativeLinkButtons, recomputed only on
   // mutation, so the per-frame revert check below doesn't rebuild it every tick.
-  let authoritativeLinkButtonsArray: LinkButtonState[] = [];
+  let authoritativeLinkButtonsArray: LinkButton[] = [];
   let authoritativeLinkButtonsSignature = '[]';
   let adminHasActed = false;
   // True once we've applied authoritative state from a *remote* admin. Gates the
@@ -188,6 +211,11 @@ export function initAdminMessageBus(
     if (isPreview()) return true;
     if (sender === 'self') return true;
     return sceneAdmins.some(admin => admin.address.toLowerCase() === sender.toLowerCase());
+  }
+
+  function isLocalPlayerAdmin(): boolean {
+    const wallet = playersHelper?.getPlayer()?.userId;
+    return !!wallet && isAdminWallet(wallet);
   }
 
   // ── Messaging layer ────────────────────────────────────────────────────────
@@ -358,30 +386,64 @@ export function initAdminMessageBus(
     adminHasActed = true;
   });
 
-  // Recomputes the cached array/signature from authoritativeLinkButtons and
-  // writes it to the LinkButtons component. Called after every mutation of
+  // Recomputes the cached arrays/signature from authoritativeLinkButtons and
+  // writes them to the LinkButtons component. Called after every mutation of
   // the map (admin actions and SYNC_STATE application).
   function applyAuthoritativeLinkButtons() {
-    authoritativeLinkButtonsArray = Array.from(authoritativeLinkButtons.values());
+    authoritativeLinkButtonsArray = Array.from(
+      authoritativeLinkButtons.values(),
+      ({ at: _at, ...link }) => link,
+    ).sort(byId);
     authoritativeLinkButtonsSignature = JSON.stringify(authoritativeLinkButtonsArray);
+    updateReportedLinkButtons();
     const lb = LinkButtons.getMutableOrNull(adminToolkitUiEntity);
     if (!lb) return;
     lb.links = authoritativeLinkButtonsArray;
   }
 
-  onAdminMessage(MSG.SET_LINK_BUTTON, (payload: LinkButtonState, _sender) => {
-    authoritativeLinkButtons.set(payload.id, {
-      id: payload.id,
-      name: payload.name,
-      url: payload.url,
-      hidden: !!payload.hidden,
-    });
+  function updateReportedLinkButtons() {
+    reportedLinkButtons = reportedLinks.list(
+      id => authoritativeLinkButtons.has(id) || removedLinkButtons.has(id),
+      MAX_LINKS - authoritativeLinkButtons.size,
+    );
+  }
+
+  function linkVersion(id: string): number {
+    return authoritativeLinkButtons.get(id)?.at ?? removedLinkButtons.get(id) ?? 0;
+  }
+
+  /** The time of a change this client makes: newer than any it knows, even with a slow clock. */
+  function nextLinkVersion(id: string): number {
+    return Math.max(Date.now(), linkVersion(id) + 1, reportedLinks.version(id) + 1);
+  }
+
+  function setLink(value: Partial<VersionedLink>) {
+    const link = parseLinkButton(value);
+    const at = value?.at;
+    if (!link || typeof at !== 'number' || !(at > linkVersion(link.id))) return;
+    removedLinkButtons.delete(link.id);
+    authoritativeLinkButtons.set(link.id, { ...link, at });
+  }
+
+  function removeLink(value: Partial<RemovedLink>) {
+    const { id, at } = value ?? {};
+    if (typeof id !== 'string' || typeof at !== 'number' || !(at > linkVersion(id))) return;
+    authoritativeLinkButtons.delete(id);
+    removedLinkButtons.delete(id);
+    removedLinkButtons.set(id, at);
+    if (removedLinkButtons.size > MAX_REMOVED_LINKS) {
+      removedLinkButtons.delete(removedLinkButtons.keys().next().value!);
+    }
+  }
+
+  onAdminMessage(MSG.SET_LINK_BUTTON, (payload: VersionedLink, _sender) => {
+    setLink(payload);
     applyAuthoritativeLinkButtons();
     adminHasActed = true;
   });
 
-  onAdminMessage(MSG.REMOVE_LINK_BUTTON, (payload: { id: string }, _sender) => {
-    authoritativeLinkButtons.delete(payload.id);
+  onAdminMessage(MSG.REMOVE_LINK_BUTTON, (payload: RemovedLink, _sender) => {
+    removeLink(payload);
     applyAuthoritativeLinkButtons();
     adminHasActed = true;
   });
@@ -423,15 +485,24 @@ export function initAdminMessageBus(
     const ta = TextAnnouncements.getOrNull(adminToolkitUiEntity);
     const announcement = ta?.id ? { text: ta.text, author: ta.author ?? '', id: ta.id } : null;
 
-    if (video.length === 0 && !announcement && authoritativeLinkButtonsArray.length === 0) return;
+    const linkButtons = Array.from(authoritativeLinkButtons.values());
+    const removed = Array.from(removedLinkButtons, ([id, at]) => ({ id, at }));
+    if (!video.length && !announcement && !linkButtons.length && !removed.length) return;
     emitMessage(MSG.SYNC_STATE, {
       video,
       announcement,
-      linkButtons: authoritativeLinkButtonsArray,
+      linkButtons,
+      removedLinkButtons: removed,
     });
   }
 
-  onAdminMessage(MSG.SYNC_STATE, (payload: SyncStatePayload, sender) => {
+  onMessage(MSG.SYNC_STATE, (payload: SyncStatePayload, sender) => {
+    if (!isAdminWallet(sender)) {
+      if (!isLocalPlayerAdmin()) return;
+      reportedLinks.record(sender, payload?.linkButtons);
+      updateReportedLinkButtons();
+      return;
+    }
     // Only a reply that carries video state stops the late-joiner retry (below).
     // An announcement-only SYNC_STATE (video: []) is a valid reply but doesn't
     // deliver the video src the revert system would otherwise clobber, so it must
@@ -467,13 +538,9 @@ export function initAdminMessageBus(
       }
     }
 
-    if (payload.linkButtons?.length) {
-      authoritativeLinkButtons.clear();
-      for (const button of payload.linkButtons) {
-        authoritativeLinkButtons.set(button.id, button);
-      }
-      applyAuthoritativeLinkButtons();
-    }
+    for (const link of payload.linkButtons ?? []) setLink(link);
+    for (const removed of payload.removedLinkButtons ?? []) removeLink(removed);
+    applyAuthoritativeLinkButtons();
 
     adminHasActed = true;
   });
@@ -679,12 +746,27 @@ export function initAdminMessageBus(
       emitMessage(MSG.CLEAR_ANNOUNCEMENT, {});
     },
 
-    emitSetLinkButton(button: LinkButtonState) {
-      emitMessage(MSG.SET_LINK_BUTTON, button as unknown as Record<string, unknown>);
+    emitSetLinkButton(button: LinkButton) {
+      const link = parseLinkButton(button);
+      if (!link) return false;
+      const posted = authoritativeLinkButtons.size + reportedLinkButtons.length;
+      if (!authoritativeLinkButtons.has(link.id) && posted >= MAX_LINKS) return false;
+      emitMessage(MSG.SET_LINK_BUTTON, { ...link, at: nextLinkVersion(link.id) });
+      return true;
     },
 
     emitRemoveLinkButton(id: string) {
-      emitMessage(MSG.REMOVE_LINK_BUTTON, { id });
+      emitMessage(MSG.REMOVE_LINK_BUTTON, { id, at: nextLinkVersion(id) });
+    },
+
+    reportedLinkButtons() {
+      return reportedLinkButtons;
+    },
+
+    emitKeepLinkButtons(buttons: LinkButton[]) {
+      for (const button of buttons) {
+        emitMessage(MSG.SET_LINK_BUTTON, { ...button, at: nextLinkVersion(button.id) });
+      }
     },
 
     emitSyncAdmins() {

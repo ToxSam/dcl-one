@@ -411,7 +411,7 @@ const uiComponent = (
                   onClick={() => setActiveTab(TabType.TEXT_ANNOUNCEMENT_CONTROL)}
                 />
                 <IconTab
-                  name="bolt"
+                  name="link"
                   active={state.activeTab === TabType.LINK_BUTTONS_CONTROL}
                   enabled={Boolean(adminToolkitEntity.linkButtonsControl?.isEnabled)}
                   onClick={() => setActiveTab(TabType.LINK_BUTTONS_CONTROL)}
@@ -511,6 +511,7 @@ const uiComponent = (
       <LinkButtons
         engine={engine}
         state={state}
+        isAdmin={Boolean(isPlayerAdmin)}
       />
     </UiEntity>,
     state.moderationControl.showModalAdminList && (

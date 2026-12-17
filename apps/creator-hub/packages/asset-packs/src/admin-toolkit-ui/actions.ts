@@ -169,16 +169,17 @@ export function setLinkDraftUrl(url: string): void {
   state.linkButtonsControl.draftUrl = url;
 }
 
+function fillLinkForm(editingId: string | undefined, draftName: string, draftUrl: string): void {
+  const { formKey } = state.linkButtonsControl;
+  state.linkButtonsControl = { editingId, draftName, draftUrl, formKey: formKey + 1 };
+}
+
 export function startEditLink(id: string, name: string, url: string): void {
-  state.linkButtonsControl.editingId = id;
-  state.linkButtonsControl.draftName = name;
-  state.linkButtonsControl.draftUrl = url;
+  fillLinkForm(id, name, url);
 }
 
 export function cancelEditLink(): void {
-  state.linkButtonsControl.editingId = undefined;
-  state.linkButtonsControl.draftName = '';
-  state.linkButtonsControl.draftUrl = '';
+  fillLinkForm(undefined, '', '');
 }
 
 // --- Moderation modals ---

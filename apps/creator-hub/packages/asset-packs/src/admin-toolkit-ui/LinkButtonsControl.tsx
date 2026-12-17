@@ -1,41 +1,28 @@
 import { type IEngine } from '@dcl/ecs';
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-import ReactEcs, { Label, UiEntity, Input } from '@dcl/react-ecs';
+// oxlint-disable-next-line no-unused-vars -- ReactEcs is the JSX factory
+import ReactEcs, { Label, UiEntity } from '@dcl/react-ecs';
 import { getComponents, type LinkButton } from '../definitions';
 import { type State } from './types';
 import { COLORS, RADIUS, SPACING, TYPE } from './theme';
 import { PillButton, ActionLink } from './Controls';
-import { Icon } from './Primitives';
+import { Divider, FieldLabel, Icon, SectionHeader, TextField } from './Primitives';
+import { type IconName } from './icons';
 import { getAdminMessageBus } from './admin-message-bus';
+import { isValidLinkUrl, MAX_LINK_NAME_LENGTH, MAX_LINKS, newLinkId } from './link-buttons';
 import { setLinkDraftName, setLinkDraftUrl, startEditLink, cancelEditLink } from './actions';
 
-const MAX_NAME_LENGTH = 24;
+const URL_PREVIEW_LENGTH = 34;
 
-function isValidUrl(value: string) {
-  return /^https?:\/\/.+/i.test(value.trim());
+function urlPreview(url: string) {
+  const bare = url.replace(/^https?:\/\//i, '');
+  return bare.length > URL_PREVIEW_LENGTH ? `${bare.slice(0, URL_PREVIEW_LENGTH - 1)}…` : bare;
 }
 
 export function LinkButtonsControl({ engine, state }: { engine: IEngine; state: State }) {
   const { LinkButtons } = getComponents(engine);
   const links = LinkButtons.getOrNull(state.adminToolkitUiEntity)?.links ?? [];
-  const { draftName, draftUrl, editingId } = state.linkButtonsControl;
-
-  const nameValid = draftName.trim().length > 0;
-  const urlValid = isValidUrl(draftUrl);
-  const canSubmit = nameValid && urlValid;
-
-  const handleSubmit = () => {
-    if (!canSubmit) return;
-    const existing = editingId ? links.find(l => l.id === editingId) : undefined;
-    const button: LinkButton = {
-      id: editingId ?? `${Date.now()}`,
-      name: draftName.trim().slice(0, MAX_NAME_LENGTH),
-      url: draftUrl.trim(),
-      hidden: existing?.hidden ?? false,
-    };
-    getAdminMessageBus().emitSetLinkButton(button);
-    cancelEditLink();
-  };
+  const reported = getAdminMessageBus().reportedLinkButtons();
+  const visible = links.filter(link => !link.hidden).length;
 
   return (
     <UiEntity uiTransform={{ flexDirection: 'column', width: '100%', padding: SPACING.xxl }}>
@@ -46,6 +33,100 @@ export function LinkButtonsControl({ engine, state }: { engine: IEngine; state: 
         uiTransform={{ margin: { bottom: SPACING.xl } }}
       />
 
+      <LinkForm
+        key={`link-form-${state.linkButtonsControl.formKey}`}
+        state={state}
+        links={links}
+        full={links.length + reported.length >= MAX_LINKS}
+      />
+
+      {reported.length > 0 && (
+        <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
+          <Divider uiTransform={{ margin: { top: SPACING.xxl, bottom: SPACING.xxl } }} />
+          <SectionHeader
+            title="Already in the scene"
+            right={
+              <PillButton
+                id="link_buttons_control_keep"
+                label="Keep"
+                variant="outlined"
+                uiTransform={{ height: 30 }}
+                onClick={() => getAdminMessageBus().emitKeepLinkButtons(reported)}
+              />
+            }
+          />
+          <Label
+            value="Players have these links. Check them, then keep them to edit or hide them."
+            fontSize={TYPE.small}
+            color={COLORS.textSecondary}
+            textAlign="middle-left"
+            uiTransform={{ width: '100%', margin: { top: SPACING.xs } }}
+          />
+          {reported.map(link => (
+            <LinkRow
+              key={link.id}
+              link={link}
+            />
+          ))}
+        </UiEntity>
+      )}
+
+      {links.length > 0 && (
+        <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
+          <Divider uiTransform={{ margin: { top: SPACING.xxl, bottom: SPACING.xxl } }} />
+          <SectionHeader
+            title="Your buttons"
+            right={
+              <Label
+                value={`${visible} of ${links.length} showing`}
+                fontSize={TYPE.label}
+                color={COLORS.textSecondary}
+              />
+            }
+          />
+          {links.map(link => (
+            <LinkRow
+              key={link.id}
+              link={link}
+              active={state.linkButtonsControl.editingId === link.id}
+              editable
+            />
+          ))}
+        </UiEntity>
+      )}
+    </UiEntity>
+  );
+}
+
+function LinkForm({
+  state,
+  links,
+  full,
+}: {
+  key?: string;
+  state: State;
+  links: readonly LinkButton[];
+  full: boolean;
+}) {
+  const { draftName, draftUrl, editingId } = state.linkButtonsControl;
+  // Another admin can remove the link while this one edits it: the text then makes a new link.
+  const editing = links.find(link => link.id === editingId);
+  const urlInvalid = draftUrl.trim().length > 0 && !isValidLinkUrl(draftUrl);
+  const blocked = full && !editing;
+  const canSubmit = draftName.trim().length > 0 && isValidLinkUrl(draftUrl) && !blocked;
+
+  const handleSubmit = () => {
+    const posted = getAdminMessageBus().emitSetLinkButton({
+      id: editing?.id ?? newLinkId(),
+      name: draftName,
+      url: draftUrl,
+      hidden: editing?.hidden ?? false,
+    });
+    if (posted) cancelEditLink();
+  };
+
+  return (
+    <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
       <UiEntity
         uiTransform={{
           width: '100%',
@@ -60,52 +141,39 @@ export function LinkButtonsControl({ engine, state }: { engine: IEngine; state: 
           color={COLORS.textSecondary}
         />
         <Label
-          value={`${draftName.length} / ${MAX_NAME_LENGTH}`}
+          value={`${draftName.length} / ${MAX_LINK_NAME_LENGTH}`}
           fontSize={TYPE.label}
           color={COLORS.textSecondary}
         />
       </UiEntity>
-      <Input
+      <TextField
         value={draftName}
-        onChange={value => setLinkDraftName(value)}
-        fontSize={TYPE.body}
+        onChange={setLinkDraftName}
         placeholder="e.g. Slido"
-        placeholderColor={COLORS.inputPlaceholder}
-        color={COLORS.inputText}
-        uiBackground={{ color: COLORS.inputBackground }}
-        uiTransform={{
-          width: '100%',
-          height: 40,
-          borderRadius: RADIUS.md,
-          borderWidth: 1,
-          borderColor: COLORS.inputBorder,
-          margin: { bottom: SPACING.md },
-        }}
+        uiTransform={{ width: '100%', margin: { bottom: SPACING.xl } }}
       />
 
-      <Label
-        value="URL"
-        fontSize={TYPE.label}
-        color={COLORS.textSecondary}
-        uiTransform={{ margin: { bottom: SPACING.sm } }}
-      />
-      <Input
+      <FieldLabel text="URL" />
+      <TextField
         value={draftUrl}
-        onChange={value => setLinkDraftUrl(value)}
-        fontSize={TYPE.body}
+        onChange={setLinkDraftUrl}
         placeholder="https://…"
-        placeholderColor={COLORS.inputPlaceholder}
-        color={COLORS.inputText}
-        uiBackground={{ color: COLORS.inputBackground }}
-        uiTransform={{
-          width: '100%',
-          height: 40,
-          borderRadius: RADIUS.md,
-          borderWidth: 1,
-          borderColor: draftUrl.length > 0 && !urlValid ? COLORS.danger : COLORS.inputBorder,
-          margin: { bottom: SPACING.xl },
-        }}
+        invalid={urlInvalid}
+        uiTransform={{ width: '100%' }}
       />
+      {(urlInvalid || blocked) && (
+        <Label
+          value={
+            blocked
+              ? `You have ${MAX_LINKS} links, the most a scene can show. Remove one to add another.`
+              : 'Enter a full link, like https://example.com'
+          }
+          fontSize={TYPE.small}
+          color={blocked ? COLORS.textSecondary : COLORS.danger}
+          textAlign="middle-left"
+          uiTransform={{ width: '100%', margin: { top: SPACING.sm } }}
+        />
+      )}
 
       <UiEntity
         uiTransform={{
@@ -113,109 +181,120 @@ export function LinkButtonsControl({ engine, state }: { engine: IEngine; state: 
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
+          margin: { top: SPACING.xl },
         }}
       >
-        {editingId ? (
+        {editing ? (
           <ActionLink
             label="Cancel"
-            iconName="chevron"
+            iconName="arrowL"
             color={COLORS.textSecondary}
-            onClick={() => cancelEditLink()}
+            onClick={cancelEditLink}
           />
         ) : (
           <UiEntity uiTransform={{ width: 1 }} />
         )}
         <PillButton
           id="link_buttons_control_submit"
-          label={editingId ? 'Save' : 'Add'}
-          iconName={editingId ? undefined : 'plus'}
+          label={editing ? 'Save' : 'Add'}
+          iconName={editing ? undefined : 'plus'}
           variant="filled"
           disabled={!canSubmit}
           onClick={handleSubmit}
         />
       </UiEntity>
-
-      {links.length > 0 && (
-        <UiEntity
-          uiTransform={{
-            width: '100%',
-            flexDirection: 'column',
-            margin: { top: SPACING.xxl },
-          }}
-        >
-          {links.map(link => (
-            <LinkRow
-              key={link.id}
-              link={link}
-              active={editingId === link.id}
-            />
-          ))}
-        </UiEntity>
-      )}
     </UiEntity>
   );
 }
 
-function LinkRow({ link, active }: { key?: string; link: LinkButton; active: boolean }) {
+function RowAction({ name, onClick }: { name: IconName; onClick: () => void }) {
+  return (
+    <UiEntity
+      uiTransform={{
+        width: 32,
+        height: 32,
+        flexShrink: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+      // A background (even transparent) is required for the element to be
+      // hit-tested; without it the onMouseDown never fires.
+      uiBackground={{ color: COLORS.transparent }}
+      onMouseDown={onClick}
+    >
+      <Icon
+        name={name}
+        size={16}
+        color={COLORS.textSecondary}
+      />
+    </UiEntity>
+  );
+}
+
+function LinkRow({
+  link,
+  active = false,
+  editable = false,
+}: {
+  key?: string;
+  link: LinkButton;
+  active?: boolean;
+  editable?: boolean;
+}) {
+  const bus = getAdminMessageBus();
   return (
     <UiEntity
       uiTransform={{
         width: '100%',
         flexDirection: 'row',
         alignItems: 'center',
-        borderRadius: RADIUS.md,
-        borderWidth: active ? 1 : 0,
-        borderColor: COLORS.primary,
-        padding: { left: SPACING.md, right: SPACING.md, top: SPACING.sm, bottom: SPACING.sm },
-        margin: { bottom: SPACING.sm },
+        borderRadius: RADIUS.lg,
+        borderWidth: 1,
+        borderColor: active ? COLORS.primary : COLORS.border,
+        padding: { left: SPACING.xl, right: SPACING.sm, top: SPACING.xs, bottom: SPACING.xs },
+        margin: { top: SPACING.md },
       }}
       uiBackground={{ color: COLORS.surface }}
     >
       <UiEntity
-        uiTransform={{ flexGrow: 1, flexBasis: 0, flexDirection: 'column' }}
-        onMouseDown={() => startEditLink(link.id, link.name, link.url)}
+        uiTransform={{
+          flexGrow: 1,
+          flexBasis: 0,
+          minWidth: 0,
+          flexDirection: 'column',
+          alignItems: 'flex-start',
+        }}
       >
         <Label
-          value={link.name}
+          value={`<b>${link.name}</b>`}
           fontSize={TYPE.body}
           color={link.hidden ? COLORS.textSecondary : COLORS.textPrimary}
         />
         <Label
-          value={link.url}
+          value={urlPreview(link.url)}
           fontSize={TYPE.small}
           color={COLORS.textSecondary}
         />
       </UiEntity>
-      <UiEntity
-        uiTransform={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}
-        uiBackground={{ color: COLORS.transparent }}
-        onMouseDown={() =>
-          getAdminMessageBus().emitSetLinkButton({ ...link, hidden: !link.hidden })
-        }
-      >
-        <Icon
+      {editable && (
+        <RowAction
+          name="edit"
+          onClick={() => startEditLink(link.id, link.name, link.url)}
+        />
+      )}
+      {editable && (
+        <RowAction
           name={link.hidden ? 'eyeoff' : 'eye'}
-          size={16}
-          color={COLORS.textSecondary}
+          onClick={() => bus.emitSetLinkButton({ ...link, hidden: !link.hidden })}
         />
-      </UiEntity>
-      <UiEntity
-        uiTransform={{
-          width: 28,
-          height: 28,
-          alignItems: 'center',
-          justifyContent: 'center',
-          margin: { left: SPACING.xs },
+      )}
+      <RowAction
+        name="trash"
+        onClick={() => {
+          bus.emitRemoveLinkButton(link.id);
+          if (active) cancelEditLink();
         }}
-        uiBackground={{ color: COLORS.transparent }}
-        onMouseDown={() => getAdminMessageBus().emitRemoveLinkButton(link.id)}
-      >
-        <Icon
-          name="trash"
-          size={16}
-          color={COLORS.danger}
-        />
-      </UiEntity>
+      />
     </UiEntity>
   );
 }

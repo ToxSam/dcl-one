@@ -39,13 +39,17 @@ const {
 type LinkButtonsComponent = (props: {
   engine: IEngine;
   state: typeof state;
+  isAdmin?: boolean;
 }) => ReturnType<typeof panelApi.TextAnnouncements>;
 type PanelApiExtensions = {
   selectedTrack?: (engine: IEngine) => string | undefined;
   LinkButtons?: LinkButtonsComponent;
   LinkButtonsControl?: LinkButtonsComponent;
 };
+type IconName = Parameters<typeof IconTab>[0]['name'];
 const panelApiExtensions = panelApi as PanelApiExtensions;
+const LINK_BUTTONS_TAB = 'LinkButtonsControl' as panelApi.TabType;
+const LINK_ICON = 'link' as IconName;
 const getActiveTrackSid = (engine: IEngine) =>
   panelApiExtensions.selectedTrack
     ? panelApiExtensions.selectedTrack(engine)
@@ -161,10 +165,10 @@ export function renderAdminPanel(
                 />
                 {LinkButtonsControl ? (
                   <IconTab
-                    name="bolt"
-                    active={state.activeTab === TabType.LINK_BUTTONS_CONTROL}
+                    name={LINK_ICON}
+                    active={state.activeTab === LINK_BUTTONS_TAB}
                     enabled={Boolean(config.linkButtonsControl?.isEnabled)}
-                    onClick={() => setActiveTab(TabType.LINK_BUTTONS_CONTROL)}
+                    onClick={() => setActiveTab(LINK_BUTTONS_TAB)}
                   />
                 ) : null}
               </UiEntity>
@@ -185,7 +189,7 @@ export function renderAdminPanel(
                   player={player}
                 />
               ) : null}
-              {LinkButtonsControl && state.activeTab === TabType.LINK_BUTTONS_CONTROL ? (
+              {LinkButtonsControl && state.activeTab === LINK_BUTTONS_TAB ? (
                 <LinkButtonsControl
                   engine={engine}
                   state={state}
@@ -256,6 +260,7 @@ export function renderAdminPanel(
         <LinkButtons
           engine={engine}
           state={state}
+          isAdmin={Boolean(isPlayerAdmin)}
         />
       ) : null}
     </UiEntity>,
